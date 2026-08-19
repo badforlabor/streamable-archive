@@ -30,7 +30,7 @@ Streamable Archive 是一个用 Python 实现的、面向大文件夹跨设备�
 - 每个压缩分片使用 SHA-256 校验；
 - 从 `.rawinfo` URL 自动推导同目录下的 `.raw` URL；
 - HTTP Range 分片下载；
-- 下载一个分片后立即解压和写入；
+- 并发下载、并发校验和解压，并使用有界在途窗口控制内存；
 - 单分片失败重试和指数退避；
 - 分片级断点续传；
 - 目标磁盘空间预估；
@@ -43,8 +43,8 @@ Streamable Archive 是一个用 Python 实现的、面向大文件夹跨设备�
 - GUI；
 - 内置 HTTP 文件服务器；
 - 网盘或对象存储上传；
-- 并发下载；
 - 加密或密码保护；
+
 - 符号链接、硬链接和其他特殊文件；
 - 文件权限、所有者等操作系统特有属性的完整还原。
 
@@ -217,6 +217,10 @@ python -m streamable_archive fetch --help
 --timeout <seconds>       单次 HTTP 请求超时时间，默认 30 秒
 --resume                  启用断点续传，默认开启
 --no-resume               忽略已有进度并重新开始当前任务
+--download-workers <n>    并发下载和解压线程数，默认 4
+--max-in-flight <n>       等待单线程落盘的最大分片数，默认是线程数的 2 倍
+--sync-every <n>          每写入 n 个分片执行一次 fsync，默认 32
+--delete-existing         不询问，直接删除目标目录中的已有内容
 ```
 
 示例：
@@ -227,10 +231,13 @@ python -m streamable_archive fetch \
   -o "/data/restored/project" \
   --retries 5 \
   --timeout 60 \
+  --download-workers 4 \
+  --max-in-flight 8 \
   --resume
 ```
 
-网络中断或进程退出后，重新执行同一条命令即可继续。已完成分片不会再次下载。
+如果目标目录非空，fetch 会询问是否删除其中的全部内容。默认回答 `N`，保留已有内容并继续/断点续传；回答 `Y` 则清空目录后重新开始。脚本场景可以使用 `--delete-existing` 跳过询问并直接清空。
+
 
 进度文件位置：
 

@@ -28,6 +28,7 @@ The receiving device does not need to store a complete `.raw` archive. It still 
 - Verify every compressed chunk with SHA-256;
 - Automatically derive the `.raw` URL from a `.rawinfo` URL;
 - Download compressed chunks with HTTP Range requests;
+- Download and decompress multiple chunks concurrently with a bounded in-flight window;
 - Extract and write each chunk immediately after downloading it;
 - Retry failed chunks with exponential backoff;
 - Resume interrupted transfers at chunk granularity;
@@ -44,7 +45,6 @@ The current version does not provide:
 - A graphical user interface;
 - An embedded HTTP file server;
 - Upload integration for cloud drives or object storage;
-- Concurrent downloads;
 - Encryption or password protection;
 - Symbolic links, hard links, or other special filesystem objects;
 - Complete restoration of operating-system-specific permissions and ownership metadata.
@@ -215,6 +215,10 @@ python -m streamable_archive fetch --help
 --timeout <seconds>       Timeout for one HTTP request, default: 30
 --resume                  Resume interrupted work, enabled by default
 --no-resume               Ignore existing progress for the current task
+--download-workers <n>    Concurrent download/decompression workers, default: 4
+--max-in-flight <n>       Bounded completed chunks waiting for the single writer
+--sync-every <n>          Force disk sync after every n written chunks, default: 32
+--delete-existing         Delete all existing target contents without prompting
 ```
 
 Example:
@@ -225,10 +229,13 @@ python -m streamable_archive fetch \
   -o "/data/restored/project" \
   --retries 5 \
   --timeout 60 \
+  --download-workers 4 \
+  --max-in-flight 8 \
   --resume
 ```
 
-If the network connection fails or the process stops, run the same command again. Completed chunks will not be downloaded again.
+If the target directory is not empty, fetch asks whether to delete all existing contents. Answer `N` (the default) to keep the contents and continue/resume, or answer `Y` to clear the directory before starting. Use `--delete-existing` to skip the prompt and clear it in scripts.
+
 
 Progress is stored at:
 

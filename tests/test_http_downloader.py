@@ -102,3 +102,49 @@ def test_fetch_archive_downloads_ranges_and_restores_after_first_chunk(http_serv
     assert raw_requests
     assert all(range_header is not None for _, range_header in raw_requests)
     assert len(raw_requests) == len(json.loads((root / "archive.rawinfo").read_text())["files"][0]["chunks"])
+
+
+def test_fetch_archive_downloads_concurrently_with_bounded_window(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    original = b"concurrent-data-" * 200
+    (source / "data.bin").write_bytes(original)
+    prefix = tmp_path / "local"
+    pack_directory(source, prefix, chunk_size=32)
+    rawinfo_bytes = prefix.with_suffix(".rawinfo").read_bytes()
+    raw_bytes = prefix.with_suffix(".raw").read_bytes()
+
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+
+    def fake_fetch_url(url: str, timeout: float) -> bytes:
+        return rawinfo_bytes
+
+    def fake_fetch_range(url: str, start: int, length: int, timeout: float) -> bytes:
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        try:
+            threading.Event().wait(0.02)
+            return raw_bytes[start : start + length]
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr("streamable_archive.downloader.fetch_url", fake_fetch_url)
+    monkeypatch.setattr("streamable_archive.downloader.fetch_range", fake_fetch_range)
+
+    target = tmp_path / "target"
+    fetch_archive(
+        "http://host/archive.rawinfo",
+        target,
+        retries=0,
+        timeout=1,
+        download_workers=3,
+        max_in_flight=3,
+    )
+
+    assert (target / "data.bin").read_bytes() == original
+    assert maximum_active > 1
